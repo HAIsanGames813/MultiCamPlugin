@@ -22,6 +22,7 @@ internal sealed class VideoEffectChainNode : IDisposable
     private int frame;
     private int length = 1;
     private bool disposed;
+    private ImmutableList<IVideoEffect>? configuredEffects;
 
     public ID2D1Image Output => output;
 
@@ -39,6 +40,8 @@ internal sealed class VideoEffectChainNode : IDisposable
 
     public void UpdateChain(ImmutableList<IVideoEffect> effects)
     {
+        if (ReferenceEquals(configuredEffects, effects)) return;
+        configuredEffects = effects;
         for (var i = chain.Count - 1; i >= 0; i--)
         {
             if (effects.Contains(chain[i].Effect)) continue;
@@ -94,6 +97,7 @@ internal sealed class VideoEffectChainNode : IDisposable
 
     public void ClearInput()
     {
+        configuredEffects = null;
         inputTransform.SetInput(0, empty, true);
         using (var transformedInput = inputTransform.Output)
             outputTransform.SetInput(0, transformedInput, true);

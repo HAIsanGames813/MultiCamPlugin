@@ -10,6 +10,9 @@ namespace MultiCamPlugin;
 public sealed class CameraSourceEntry : Animatable
 {
     public Guid SelectionId { get; set; } = Guid.NewGuid();
+    [JsonIgnore]
+    [System.ComponentModel.DataAnnotations.Display(AutoGenerateField = false)]
+    public bool IsOriginal { get; internal set; }
     private string filePath = string.Empty;
     private TimeSpan syncOffset;
     private Animation x = new(0, -100000, 100000);
@@ -17,14 +20,16 @@ public sealed class CameraSourceEntry : Animatable
     private Animation rotation = new(0, -100000, 100000);
     private Animation scale = new(100, 0, 100000);
     private Animation opacity = new(100, 0, 100);
-    private Animation volume = new(100, 0, 10000);
+    private Animation cameraVolume = new(100, 0, 10000);
     private int audioTrackIndex;
     private int cameraNumber = 2;
+    private bool isVisible = true;
     private ImmutableList<IVideoEffect> effects = [];
     private ImmutableList<IAudioEffect> audioEffects = [];
 
-    public string FilePath { get => filePath; set => Set(ref filePath, value); }
+    public string FilePath { get => filePath; set => Set(ref filePath, value, nameof(FilePath), nameof(DisplayName)); }
     public string DisplayName => System.IO.Path.GetFileName(FilePath);
+    public bool IsVisible { get => isVisible; set => Set(ref isVisible, value); }
     [JsonIgnore]
     [System.ComponentModel.DataAnnotations.Display(AutoGenerateField = false)]
     public int CameraNumber { get => cameraNumber; private set => Set(ref cameraNumber, value); }
@@ -58,7 +63,8 @@ public sealed class CameraSourceEntry : Animatable
 
     [System.ComponentModel.DataAnnotations.Display(Name = "音量")]
     [AnimationSlider("F1", "%", 0, 100)]
-    public Animation Volume { get => volume; set => Set(ref volume, value); }
+    [JsonProperty("Volume")]
+    public Animation CameraVolume { get => cameraVolume; set => Set(ref cameraVolume, value); }
 
     [System.ComponentModel.DataAnnotations.Display(Name = "音声トラック")]
     [YukkuriMovieMaker.Controls.TextBoxSlider("F0", "", 0, 3)]
@@ -72,6 +78,27 @@ public sealed class CameraSourceEntry : Animatable
     [AudioEffectSelector]
     public ImmutableList<IAudioEffect> AudioEffects { get => audioEffects; set => Set(ref audioEffects, value); }
 
+    internal static Animation CopyAnimation(Animation source)
+    {
+        var copy = new Animation(source.DefaultValue, source.MinValue, source.MaxValue, source.Loop);
+        copy.CopyFrom(source);
+        return copy;
+    }
+
+    internal static ImmutableList<T> CopyEffects<T>(ImmutableList<T> source) where T : class
+    {
+        var settings = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.Auto };
+        return source.Select(effect =>
+        {
+            try
+            {
+                var json = JsonConvert.SerializeObject(effect, settings);
+                return JsonConvert.DeserializeObject(json, effect.GetType(), settings) as T ?? effect;
+            }
+            catch { return effect; }
+        }).ToImmutableList();
+    }
+
     protected override IEnumerable<IAnimatable> GetAnimatables() =>
-        [X, Y, Rotation, Scale, Opacity, Volume, .. effects.OfType<IAnimatable>(), .. audioEffects.OfType<IAnimatable>()];
+        [X, Y, Rotation, Scale, Opacity, CameraVolume, .. effects.OfType<IAnimatable>(), .. audioEffects.OfType<IAnimatable>()];
 }

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using Microsoft.Win32;
 using YukkuriMovieMaker.Commons;
 using YukkuriMovieMaker.Plugin;
@@ -14,11 +15,13 @@ namespace MultiCamPlugin;
 
 public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
 {
-    private readonly ListBox cameraList = new() { MinHeight = 72, MaxHeight = 180, BorderThickness = new Thickness(0) };
-    private readonly Button removeButton = MakeToolButton("−", "選択したカメラを削除");
-    private readonly Button moveUpButton = MakeToolButton("▲", "上のカメラと入れ替え");
-    private readonly Button moveDownButton = MakeToolButton("▼", "下のカメラと入れ替え");
-    private readonly Button syncButton = new() { Content = "波形で自動同期", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(7, 3, 7, 3) };
+    private readonly ListBox cameraList = new() { MinHeight = 72, MaxHeight = 180, BorderThickness = new Thickness(0), SelectionMode = SelectionMode.Extended };
+    private readonly Button removeButton = MakeToolButton("M1,6 L11,6", "選択したカメラを削除");
+    private readonly Button moveUpButton = MakeToolButton("M1,8 L6,3 L11,8", "上のカメラと入れ替え");
+    private readonly Button moveDownButton = MakeToolButton("M1,4 L6,9 L11,4", "下のカメラと入れ替え");
+    private readonly Button syncButton = new() { Content = "波形で同期", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(7, 3, 7, 3) };
+    private IReadOnlyList<CameraSourceEntry> rows = [];
+    private bool updatingRows;
 
     public event EventHandler? BeginEdit;
     public event EventHandler? EndEdit;
@@ -52,7 +55,7 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
     {
         var root = new DockPanel();
         var toolBar = new StackPanel { Orientation = Orientation.Vertical, Width = 28 };
-        var add = MakeToolButton("+", "動画を追加");
+        var add = MakeToolButton("M6,1 L6,11 M1,6 L11,6", "動画を追加");
         add.Click += Add_Click;
         removeButton.Click += Remove_Click;
         moveUpButton.Click += (_, _) => MoveSelected(-1);
@@ -64,7 +67,9 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
         toolBar.Children.Add(moveDownButton);
         DockPanel.SetDock(toolBar, Dock.Right);
         root.Children.Add(toolBar);
-        cameraList.SelectionChanged += (_, _) => { UpdateButtons(); SelectEditingCamera(); };
+        cameraList.SelectionChanged += (_, _) => { UpdateButtons(); if (!updatingRows) SelectEditingCamera(); };
+        cameraList.AddHandler(CheckBox.CheckedEvent, new RoutedEventHandler(CameraVisibilityChanged));
+        cameraList.AddHandler(CheckBox.UncheckedEvent, new RoutedEventHandler(CameraVisibilityChanged));
         cameraList.ItemTemplate = CreateCameraTemplate();
         root.Children.Add(cameraList);
         var body = new DockPanel();
@@ -155,56 +160,133 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
     private void RenderRows()
     {
         if (cameraList is null) return;
-        var selectedIndex = cameraList.SelectedIndex;
-        var selectedCamera = cameraList.SelectedItem as CameraSourceEntry;
-        var selectedId = selectedCamera?.SelectionId;
+        var selectedIndices = cameraList.SelectedItems.Cast<object>().OfType<CameraSourceEntry>()
+            .Select(IndexOfRow).Where(index => index >= 0).ToArray();
+        if (selectedIndices.Length == 0 && cameraList.SelectedIndex >= 0) selectedIndices = [cameraList.SelectedIndex];
         for (var i = 0; i < Cameras.Count; i++) Cameras[i].SetCameraNumber(i + 2);
-        cameraList.ItemsSource = Cameras;
-        var restoredIndex = selectedId is null ? -1 : Cameras.FindIndex(camera => camera.SelectionId == selectedId.Value);
-        if (restoredIndex < 0 && selectedCamera is not null) restoredIndex = Cameras.IndexOf(selectedCamera);
-        if (restoredIndex < 0 && Cameras.Count > 0) restoredIndex = Math.Clamp(selectedIndex, 0, Cameras.Count - 1);
-        if (restoredIndex >= 0) cameraList.SelectedIndex = restoredIndex;
-        else cameraList.SelectedIndex = -1;
-        if (restoredIndex >= 0) SelectEditingCamera();
+        var original = ItemProperties?.Select(property => property.PropertyOwner)
+            .OfType<MultiCamEffect>().FirstOrDefault()?.OriginalCameraSettings;
+        if (original is not null)
+        {
+            original.IsOriginal = true;
+            original.SetCameraNumber(1);
+            rows = [original, .. Cameras];
+        }
+        else
+        {
+            rows = Cameras;
+        }
+        updatingRows = true;
+        try
+        {
+            cameraList.ItemsSource = rows;
+            cameraList.SelectedItems.Clear();
+            foreach (var index in selectedIndices.Where(index => index < rows.Count)) cameraList.SelectedItems.Add(rows[index]);
+        }
+        finally { updatingRows = false; }
+        SelectEditingCamera();
         UpdateButtons();
     }
 
     private void UpdateButtons()
     {
         if (removeButton is null) return;
-        removeButton.IsEnabled = cameraList.SelectedItem is CameraSourceEntry;
-        moveUpButton.IsEnabled = cameraList.SelectedIndex > 0;
-        moveDownButton.IsEnabled = cameraList.SelectedIndex >= 0 && cameraList.SelectedIndex < Cameras.Count - 1;
-        syncButton.IsEnabled = cameraList.SelectedIndex >= 0 && Cameras.Count > 0;
+        var selected = cameraList.SelectedItems.Cast<object>().OfType<CameraSourceEntry>()
+            .Select(IndexOfRow).Where(index => index >= 0).ToArray();
+        removeButton.IsEnabled = selected.Any(index => index > 0);
+        moveUpButton.IsEnabled = selected.Any(index => index > 1);
+        moveDownButton.IsEnabled = selected.Any(index => index > 0 && index < Cameras.Count);
+        syncButton.IsEnabled = selected.Any(index => index > 0) && Cameras.Count > 0;
     }
 
     private void SelectEditingCamera()
     {
-        var index = cameraList.SelectedIndex;
-        if (index < 0) return;
+        var rowIndices = cameraList.SelectedItems.Cast<object>().OfType<CameraSourceEntry>()
+            .Select(IndexOfRow).Where(index => index >= 0).OrderBy(index => index).ToArray();
+        if (rowIndices.Length == 0 && cameraList.SelectedIndex >= 0) rowIndices = [cameraList.SelectedIndex];
+        if (rowIndices.Length == 0)
+        {
+            foreach (var property in ItemProperties ?? [])
+                if (property.PropertyOwner is MultiCamEffect effect) effect.SelectCameras([]);
+            return;
+        }
+        if (rowIndices.Any(rowIndex => rowIndex > Cameras.Count)) return;
+        var hasOriginalRow = rows.FirstOrDefault()?.IsOriginal == true;
+        var indices = rowIndices.Select(rowIndex => hasOriginalRow ? rowIndex - 1 : rowIndex)
+            .Where(index => index >= -1 && index < Cameras.Count).ToArray();
+        if (indices.Length == 0) return;
         foreach (var property in ItemProperties ?? [])
         {
             if (property.PropertyOwner is MultiCamEffect videoEffect)
-                videoEffect.SelectCamera(index);
+                videoEffect.SelectCameras(indices);
         }
+    }
+
+    private void CameraVisibilityChanged(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not CheckBox checkBox || checkBox.DataContext is not CameraSourceEntry row || checkBox.IsChecked is not bool isVisible)
+            return;
+        var rowIndex = IndexOfRow(row);
+        if (rowIndex < 0) return;
+        var selectedIndices = cameraList.SelectedItems.Cast<object>().OfType<CameraSourceEntry>()
+            .Select(IndexOfRow).Where(index => index >= 0).ToArray();
+        var targetRows = selectedIndices.Contains(rowIndex) && selectedIndices.Length > 1 ? selectedIndices : [rowIndex];
+        BeginEdit?.Invoke(this, EventArgs.Empty);
+        foreach (var property in ItemProperties ?? [])
+        {
+            if (property.PropertyOwner is not MultiCamEffect effect) continue;
+            var cameras = effect.Cameras;
+            foreach (var targetRow in targetRows)
+            {
+                var cameraIndex = targetRow - 1;
+                var camera = targetRow == 0 ? effect.OriginalCameraSettings : effect.GetCameraSettings(cameraIndex);
+                if (camera is null) continue;
+                camera.IsVisible = isVisible;
+                if (targetRow > 0 && cameraIndex < cameras.Count) cameras = cameras.SetItem(cameraIndex, camera);
+            }
+            effect.Cameras = cameras;
+            property.SetValue(cameras);
+        }
+        EndEdit?.Invoke(this, EventArgs.Empty);
     }
 
     private void MoveSelected(int direction)
     {
-        var from = cameraList.SelectedIndex;
-        var to = from + direction;
-        if (from < 0 || to < 0 || to >= Cameras.Count) return;
+        var selected = cameraList.SelectedItems.Cast<object>().OfType<CameraSourceEntry>()
+            .Select(IndexOfRow).Where(index => index > 0).ToArray();
+        if (selected.Length == 0) return;
         EditAll(list =>
         {
-            var item = list[from];
-            return list.RemoveAt(from).Insert(to, item);
+            var result = list;
+            var indices = direction < 0 ? selected.OrderBy(index => index) : selected.OrderByDescending(index => index);
+            foreach (var rowIndex in indices)
+            {
+                var from = rowIndex - 1;
+                var to = from + direction;
+                if (to < 0 || to >= result.Count) continue;
+                var item = result[from];
+                result = result.RemoveAt(from).Insert(to, item);
+            }
+            return result;
         });
-        cameraList.SelectedIndex = to;
+        cameraList.SelectedItems.Clear();
+        foreach (var rowIndex in selected.Select(index => Math.Clamp(index + direction, 1, Cameras.Count)))
+            if (rowIndex < rows.Count) cameraList.SelectedItems.Add(rows[rowIndex]);
     }
 
-    private static Button MakeToolButton(string glyph, string tooltip) => new()
+    private static Button MakeToolButton(string geometry, string tooltip) => new()
     {
-        Content = glyph,
+        Content = new Path
+        {
+            Data = Geometry.Parse(geometry),
+            Stroke = new SolidColorBrush(Color.FromRgb(118, 84, 24)),
+            StrokeThickness = 1.5,
+            Stretch = Stretch.Uniform,
+            Width = 12,
+            Height = 12,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        },
         ToolTip = tooltip,
         Height = 27,
         Padding = new Thickness(0),
@@ -217,6 +299,12 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
         var converter = new FileThumbnailConverter();
         var row = new FrameworkElementFactory(typeof(StackPanel));
         row.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+
+        var visible = new FrameworkElementFactory(typeof(CheckBox));
+        visible.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        visible.SetValue(FrameworkElement.MarginProperty, new Thickness(2, 0, 3, 0));
+        visible.SetBinding(CheckBox.IsCheckedProperty, new Binding(nameof(CameraSourceEntry.IsVisible)) { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+        row.AppendChild(visible);
 
         var number = new FrameworkElementFactory(typeof(TextBlock));
         number.SetValue(FrameworkElement.WidthProperty, 42d);
@@ -274,29 +362,38 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
             }
             return updated;
         });
-        cameraList.SelectedIndex = Math.Max(0, Cameras.Count - 1);
+        cameraList.SelectedIndex = Cameras.Count;
     }
 
     private void Remove_Click(object sender, RoutedEventArgs e)
     {
-        var index = cameraList.SelectedIndex;
-        if (index < 0) return;
-        EditAll(list => list.RemoveAt(index));
-        if (Cameras.Count > 0) cameraList.SelectedIndex = Math.Min(index, Cameras.Count - 1);
+        var indices = cameraList.SelectedItems.Cast<object>().OfType<CameraSourceEntry>()
+            .Select(IndexOfRow).Where(index => index > 0).Select(index => index - 1).Distinct().OrderByDescending(index => index).ToArray();
+        if (indices.Length == 0) return;
+        EditAll(list => indices.Where(index => index < list.Count).Aggregate(list, (current, index) => current.RemoveAt(index)));
+        if (Cameras.Count > 0) cameraList.SelectedIndex = Math.Min(indices.Min(), Cameras.Count);
     }
 
     private async void Sync_Click(object sender, RoutedEventArgs e)
     {
-        var targetIndex = cameraList.SelectedIndex;
-        if (targetIndex < 0 || targetIndex >= Cameras.Count) return;
+        var targetIndices = cameraList.SelectedItems.Cast<object>().OfType<CameraSourceEntry>()
+            .Select(IndexOfRow).Where(index => index > 0).Select(index => index - 1).Distinct().ToArray();
+        if (targetIndices.Length == 0) return;
         syncButton.IsEnabled = false;
         try
         {
             var referencePath = GetOriginalVideoPath() ?? Cameras[0].FilePath;
-            var targetPath = Cameras[targetIndex].FilePath;
-            var offset = await Task.Run(() => AudioSyncAnalyzer.FindOffset(referencePath, targetPath));
-            UpdateCamera(targetIndex, entry => entry.SyncOffset = TimeSpan.FromSeconds(offset));
-            syncButton.Content = $"同期しました ({offset:+0.000;-0.000;0.000} 秒)";
+            var offsets = new Dictionary<int, double>();
+            foreach (var index in targetIndices)
+            {
+                if (index < 0 || index >= Cameras.Count) continue;
+                offsets[index] = await Task.Run(() => AudioSyncAnalyzer.FindOffset(referencePath, Cameras[index].FilePath));
+            }
+            foreach (var (index, offset) in offsets)
+                EditAll(items => index < items.Count ? items.SetItem(index, SetSyncOffset(items[index], offset)) : items);
+            syncButton.Content = offsets.Count == 1
+                ? $"同期しました ({offsets.Values.First():+0.000;-0.000;0.000} 秒)"
+                : $"{offsets.Count}カメラを同期しました";
         }
         catch (Exception ex)
         {
@@ -306,6 +403,12 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
         {
             UpdateButtons();
         }
+    }
+
+    private static CameraSourceEntry SetSyncOffset(CameraSourceEntry entry, double offset)
+    {
+        entry.SyncOffset = TimeSpan.FromSeconds(offset);
+        return entry;
     }
 
     private void EditAll(Func<ImmutableList<CameraSourceEntry>, ImmutableList<CameraSourceEntry>> edit)
@@ -319,6 +422,8 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
         }
         EndEdit?.Invoke(this, EventArgs.Empty);
     }
+
+    private int IndexOfRow(CameraSourceEntry entry) => rows.ToList().IndexOf(entry);
 
     private string? GetOriginalVideoPath() => ItemProperties?
         .Select(property => property.PropertyOwner switch
@@ -416,3 +521,4 @@ internal static class AudioSyncAnalyzer
         return result.ToArray();
     }
 }
+

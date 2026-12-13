@@ -11,7 +11,6 @@ using YukkuriMovieMaker.Project.Items;
 
 namespace MultiCamPlugin;
 
-[AudioEffect("マルチカム音声", ["マルチカメラ"], [])]
 public sealed class MultiCamAudioEffect : AudioEffectBase
 {
     private ImmutableList<CameraSourceEntry> cameras = [];
@@ -92,7 +91,7 @@ public sealed class MultiCamAudioEffect : AudioEffectBase
                 FilePath = source.FilePath,
                 SelectionId = old?.SelectionId ?? Guid.NewGuid(),
                 SyncOffset = source.SyncOffset,
-                Volume = old?.Volume ?? source.Volume,
+                CameraVolume = old?.CameraVolume ?? source.CameraVolume,
                 AudioTrackIndex = source.AudioTrackIndex,
                 AudioEffects = old?.AudioEffects ?? source.AudioEffects
             };
@@ -105,7 +104,7 @@ public sealed class MultiCamAudioEffect : AudioEffectBase
 
     internal Animation GetCameraVolume(int index)
     {
-        return index >= 0 && index < Cameras.Count ? Cameras[index].Volume : new Animation(100, 0, 10000);
+        return index >= 0 && index < Cameras.Count ? Cameras[index].CameraVolume : new Animation(100, 0, 10000);
     }
 
     internal void SetCameraVolume(int index, Animation value)
@@ -116,7 +115,7 @@ public sealed class MultiCamAudioEffect : AudioEffectBase
             FilePath = Cameras[index].FilePath,
             SelectionId = Cameras[index].SelectionId,
             SyncOffset = Cameras[index].SyncOffset,
-            Volume = value,
+            CameraVolume = value,
             AudioTrackIndex = Cameras[index].AudioTrackIndex,
             AudioEffects = Cameras[index].AudioEffects
         });

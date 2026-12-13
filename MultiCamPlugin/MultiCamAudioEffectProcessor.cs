@@ -19,6 +19,12 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
     private CameraAudioSourceStream? cameraSourceStream;
     private IAudioStream? activeAudioStream;
     private readonly List<IAudioEffectProcessor> activeAudioEffects = [];
+    private readonly List<IAudioEffectProcessor> originalAudioEffects = [];
+    private IAudioStream? originalAudioStream;
+    private ImmutableList<IAudioEffect>? originalEffectList;
+    private readonly Dictionary<int, SplitCameraAudioRuntime> splitAudioSources = [];
+    private readonly Dictionary<Guid, MultiScreenPlacementAudioRuntime> multiScreenAudioSources = [];
+    private float[] splitAudioBuffer = [];
     private ImmutableList<IAudioEffect>? activeEffectList;
     private int activeIndex = -1;
     private int activeTrackIndex = -1;
@@ -40,6 +46,10 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
         originalInputNeedsSeek = true;
         if (activeAudioStream is not null)
             activeAudioStream.Seek(position);
+        if (originalAudioStream is not null)
+            originalAudioStream.Seek(position);
+        foreach (var source in splitAudioSources.Values)
+            source.Stream?.Seek(position);
     }
 
     protected override int read(float[] destBuffer, int offset, int count)
@@ -48,7 +58,23 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
         if (count < 2) return count;
 
         var cameras = effect.LinkedVideoEffect?.Cameras ?? effect.Cameras;
-        var volumeCameras = effect.RuntimeVolumeCameras;
+        var videoEffect = effect.LinkedVideoEffect;
+        if (videoEffect?.UseScreenSplit == true)
+        {
+            ReleaseMultiScreenAudioSources();
+            ReleaseActiveSource();
+            return ReadSplitAudio(destBuffer, offset, count, cameras, videoEffect);
+        }
+        if (videoEffect?.DisplayMode == MultiCamDisplayMode.MultiScreen)
+        {
+            ReleaseActiveSource();
+            ReleaseOriginalAudioEffects();
+            ReleaseSplitAudioSources();
+            return ReadMultiScreenAudio(destBuffer, offset, count, cameras, videoEffect);
+        }
+        ReleaseMultiScreenAudioSources();
+        ReleaseOriginalAudioEffects();
+        ReleaseSplitAudioSources();
         var cameraSelector = effect.LinkedVideoEffect?.ActiveCamera ?? effect.ActiveCamera;
         var durationFrames = Math.Max(1, (int)Math.Round(duration.TotalSeconds * fps));
         var written = 0;
@@ -63,20 +89,32 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
             if (cameraNumber == 1)
             {
                 ReleaseActiveSource();
-                if (originalInputNeedsSeek)
+                if (videoEffect?.OriginalCameraSettings.IsVisible == false)
                 {
-                    Input?.Seek(outputPosition);
+                    written += blockCount;
+                    originalInputNeedsSeek = true;
+                    continue;
+                }
+                EnsureOriginalAudioEffects();
+                var originalStream = originalAudioStream ?? Input;
+                if (originalStream is not null && (originalInputNeedsSeek || originalStream.Position != outputPosition))
+                {
+                    originalStream.Seek(outputPosition);
                     originalInputNeedsSeek = false;
                 }
-                var read = Input?.Read(destBuffer, offset + written, blockCount) ?? 0;
+                var read = originalStream?.Read(destBuffer, offset + written, blockCount) ?? 0;
                 if (read < blockCount) Array.Clear(destBuffer, offset + written + Math.Max(0, read), blockCount - Math.Max(0, read));
+                ApplyVolume(destBuffer, offset + written, Math.Max(0, read),
+                    videoEffect?.OriginalCameraSettings.CameraVolume ?? new Animation(100, 0, 10000), outputPosition);
+                originalInputNeedsSeek = false;
                 written += blockCount;
                 continue;
             }
 
             originalInputNeedsSeek = true;
+            ReleaseOriginalAudioEffects();
             var cameraIndex = cameraNumber - 2;
-            if (cameraIndex < 0 || cameraIndex >= cameras.Count || cameraIndex >= volumeCameras.Count)
+            if (cameraIndex < 0 || cameraIndex >= cameras.Count)
             {
                 ReleaseActiveSource();
                 written += blockCount;
@@ -84,12 +122,20 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
             }
 
             var entry = cameras[cameraIndex];
-            var cameraVolume = volumeCameras[cameraIndex].Volume;
-            var volume = (float)Math.Clamp(cameraVolume.GetValue(
-                outputPosition / 2,
-                Math.Max(1L, (long)(duration.TotalSeconds * Hz)),
-                Hz) / 100d, 0d, 100d);
-            if (volume <= 0f)
+            if (!entry.IsVisible)
+            {
+                ReleaseActiveSource();
+                written += blockCount;
+                continue;
+            }
+            // Read gain from the same entry used to select the media source. This
+            // keeps list index, audio track, effects, and per-camera volume aligned.
+            var cameraVolume = entry.CameraVolume;
+            var staticVolume = cameraVolume.AnimationType == AnimationType.なし;
+            var volume = staticVolume
+                ? (float)((cameraVolume.Values.FirstOrDefault()?.Value ?? cameraVolume.DefaultValue) / 100d)
+                : 1f;
+            if (staticVolume && volume <= 0f)
             {
                 ReleaseActiveSource();
                 written += blockCount;
@@ -109,10 +155,261 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
             if (actualRead < blockCount)
                 Array.Clear(destBuffer, offset + written + Math.Max(0, actualRead), blockCount - Math.Max(0, actualRead));
 
+            if (staticVolume)
+            {
+                for (var sample = 0; sample + 1 < actualRead; sample += 2)
+                {
+                    var sampleIndex = offset + written + sample;
+                    destBuffer[sampleIndex] *= volume;
+                    destBuffer[sampleIndex + 1] *= volume;
+                }
+            }
+            else
+            {
+                // Match YMM4's built-in VolumeEffect sample clock for animated values.
+                var totalFrames = Math.Max(1L, (long)(duration.TotalSeconds * Hz));
+                for (var sample = 0; sample + 1 < actualRead; sample += 2)
+                {
+                    var animationFrame = (outputPosition + sample) / 2;
+                    var gain = (float)(cameraVolume.GetValue(animationFrame, totalFrames, Hz) / 100d);
+                    var sampleIndex = offset + written + sample;
+                    destBuffer[sampleIndex] *= gain;
+                    destBuffer[sampleIndex + 1] *= gain;
+                }
+            }
+
             written += blockCount;
         }
 
         return count;
+    }
+
+    private int ReadSplitAudio(float[] destBuffer, int offset, int count,
+        ImmutableList<CameraSourceEntry> cameras, MultiCamEffect videoEffect)
+    {
+        var frame = (int)Math.Floor(Position / (2d * Hz) * fps);
+        var requestedCount = videoEffect.GetScreenSplitCameraCount(frame,
+            Math.Max(1, (int)Math.Round(duration.TotalSeconds * fps)), fps);
+        var cameraCount = Math.Min(requestedCount, cameras.Count + 1);
+        return ReadCameraMix(destBuffer, offset, count, cameras, videoEffect,
+            Enumerable.Range(0, cameraCount).Where(index => videoEffect.GetCameraSettings(index)?.IsVisible != false).ToArray());
+    }
+
+    private int ReadMultiScreenAudio(float[] destBuffer, int offset, int count,
+        ImmutableList<CameraSourceEntry> cameras, MultiCamEffect videoEffect)
+    {
+        Array.Clear(destBuffer, offset, count);
+        var placements = videoEffect.MultiScreenPlacements
+            .Where(placement => placement.IsVisible && videoEffect.GetCameraSettings(videoEffect.ResolveCameraIndex(placement.CameraId))?.IsVisible != false)
+            .GroupBy(placement => placement.CameraId)
+            .SelectMany(group => group.Any(placement => placement.AudioEffects.Any(audioEffect => audioEffect.IsEnabled))
+                ? group
+                : group.Take(1))
+            .ToArray();
+        var activePlacementIds = placements.Select(placement => placement.Id).ToHashSet();
+        foreach (var id in multiScreenAudioSources.Keys.Where(id => !activePlacementIds.Contains(id)).ToArray())
+        {
+            multiScreenAudioSources[id].Dispose();
+            multiScreenAudioSources.Remove(id);
+        }
+
+        var written = 0;
+        while (written + 1 < count)
+        {
+            var outputPosition = Position + written;
+            var blockCount = Math.Min(ProcessingBlockFrames, (count - written) / 2) * 2;
+            foreach (var placement in placements)
+            {
+                var cameraIndex = videoEffect.ResolveCameraIndex(placement.CameraId);
+                var entry = videoEffect.GetCameraSettings(cameraIndex);
+                if (cameraIndex < 0 || entry is null || !entry.IsVisible) continue;
+
+                var runtime = EnsureMultiScreenPlacementAudioSource(placement, entry, outputPosition);
+                if (runtime?.Stream is null) continue;
+                if (splitAudioBuffer.Length < blockCount) Array.Resize(ref splitAudioBuffer, blockCount);
+                Array.Clear(splitAudioBuffer, 0, blockCount);
+                var sourceStream = runtime.Stream;
+                if (sourceStream.Position != outputPosition) sourceStream.Seek(outputPosition);
+                var actualRead = sourceStream.Read(splitAudioBuffer, 0, blockCount);
+                var volume = entry.CameraVolume;
+                var totalFrames = Math.Max(1L, (long)(duration.TotalSeconds * Hz));
+                for (var sample = 0; sample + 1 < actualRead; sample += 2)
+                {
+                    var animationFrame = (outputPosition + sample) / 2;
+                    var gain = (float)(volume.GetValue(animationFrame, totalFrames, Hz) / 100d);
+                    var destinationIndex = offset + written + sample;
+                    destBuffer[destinationIndex] += splitAudioBuffer[sample] * gain;
+                    destBuffer[destinationIndex + 1] += splitAudioBuffer[sample + 1] * gain;
+                }
+            }
+            written += blockCount;
+        }
+        return count;
+    }
+
+    private MultiScreenPlacementAudioRuntime? EnsureMultiScreenPlacementAudioSource(
+        MultiScreenPlacementEntry placement, CameraSourceEntry entry, long outputPosition)
+    {
+        if (multiScreenAudioSources.TryGetValue(placement.Id, out var current) && current.Matches(placement, entry)) return current;
+        current?.Dispose();
+        multiScreenAudioSources.Remove(placement.Id);
+        if (!File.Exists(entry.FilePath)) return null;
+        try
+        {
+            var replacement = new MultiScreenPlacementAudioRuntime(placement, entry, effect, duration, fps, Hz);
+            multiScreenAudioSources[placement.Id] = replacement;
+            replacement.Stream?.Seek(outputPosition);
+            return replacement;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private int ReadCameraMix(float[] destBuffer, int offset, int count,
+        ImmutableList<CameraSourceEntry> cameras, MultiCamEffect videoEffect, int[] cameraIndexes)
+    {
+        Array.Clear(destBuffer, offset, count);
+        var includesOriginal = cameraIndexes.Contains(0);
+        if (!includesOriginal) ReleaseOriginalAudioEffects();
+        var usedExternalIndexes = cameraIndexes.Where(index => index > 0).Select(index => index - 1).ToHashSet();
+        var written = 0;
+        while (written + 1 < count)
+        {
+            var outputPosition = Position + written;
+            var blockCount = Math.Min(ProcessingBlockFrames, (count - written) / 2) * 2;
+
+            if (includesOriginal)
+            {
+                EnsureOriginalAudioEffects();
+                var originalStream = originalAudioStream ?? Input;
+                if (originalStream is not null)
+                {
+                    if (originalInputNeedsSeek || originalStream.Position != outputPosition) originalStream.Seek(outputPosition);
+                    var read = originalStream.Read(destBuffer, offset + written, blockCount);
+                    if (read < blockCount)
+                        Array.Clear(destBuffer, offset + written + Math.Max(0, read), blockCount - Math.Max(0, read));
+                    ApplyVolume(destBuffer, offset + written, Math.Max(0, read), videoEffect.OriginalCameraSettings.CameraVolume, outputPosition);
+                }
+                originalInputNeedsSeek = false;
+            }
+            else
+            {
+                originalInputNeedsSeek = true;
+            }
+
+            foreach (var cameraIndex in usedExternalIndexes)
+            {
+                if (cameraIndex < 0 || cameraIndex >= cameras.Count) continue;
+                var entry = cameras[cameraIndex];
+                var runtime = EnsureSplitAudioSource(cameraIndex, entry, outputPosition);
+                if (runtime?.Stream is null) continue;
+
+                if (splitAudioBuffer.Length < blockCount) Array.Resize(ref splitAudioBuffer, blockCount);
+                Array.Clear(splitAudioBuffer, 0, blockCount);
+                var sourceStream = runtime.Stream;
+                if (sourceStream.Position != outputPosition) sourceStream.Seek(outputPosition);
+                var actualRead = sourceStream.Read(splitAudioBuffer, 0, blockCount);
+                var volume = entry.CameraVolume;
+                var totalFrames = Math.Max(1L, (long)(duration.TotalSeconds * Hz));
+                for (var sample = 0; sample + 1 < actualRead; sample += 2)
+                {
+                    var animationFrame = (outputPosition + sample) / 2;
+                    var gain = (float)(volume.GetValue(animationFrame, totalFrames, Hz) / 100d);
+                    var destinationIndex = offset + written + sample;
+                    destBuffer[destinationIndex] += splitAudioBuffer[sample] * gain;
+                    destBuffer[destinationIndex + 1] += splitAudioBuffer[sample + 1] * gain;
+                }
+            }
+
+            foreach (var index in splitAudioSources.Keys.Where(index => !usedExternalIndexes.Contains(index)).ToArray())
+            {
+                splitAudioSources[index].Dispose();
+                splitAudioSources.Remove(index);
+            }
+
+            written += blockCount;
+        }
+        return count;
+    }
+
+    private SplitCameraAudioRuntime? EnsureSplitAudioSource(int index, CameraSourceEntry entry, long outputPosition)
+    {
+        if (splitAudioSources.TryGetValue(index, out var current) && current.Matches(entry)) return current;
+        current?.Dispose();
+        splitAudioSources.Remove(index);
+        if (!File.Exists(entry.FilePath)) return null;
+        try
+        {
+            var replacement = new SplitCameraAudioRuntime(entry, effect, duration, fps, Hz);
+            splitAudioSources[index] = replacement;
+            if (replacement.Stream is { } stream) stream.Seek(outputPosition);
+            return replacement;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void EnsureOriginalAudioEffects()
+    {
+        var effects = effect.LinkedVideoEffect?.OriginalCameraSettings.AudioEffects ?? ImmutableList<IAudioEffect>.Empty;
+        if (ReferenceEquals(originalEffectList, effects) && originalAudioStream is not null) return;
+        ReleaseOriginalAudioEffects();
+        originalEffectList = effects;
+        IAudioStream? stream = Input;
+        if (stream is null) return;
+
+        foreach (var audioEffect in effects.Where(candidate => candidate.IsEnabled))
+        {
+#if NET11_0_OR_GREATER
+            var processor = audioEffect.CreateAudioEffect(duration, fps);
+#else
+            var processor = audioEffect.CreateAudioEffect(duration);
+#endif
+            if (processor is null) continue;
+            processor.Input = stream;
+            originalAudioEffects.Add(processor);
+            stream = processor;
+        }
+        originalAudioStream = stream;
+    }
+
+    private void ReleaseOriginalAudioEffects()
+    {
+        for (var index = originalAudioEffects.Count - 1; index >= 0; index--)
+            originalAudioEffects[index].Dispose();
+        originalAudioEffects.Clear();
+        originalAudioStream = null;
+        originalEffectList = null;
+    }
+
+    private void ApplyVolume(float[] buffer, int offset, int sampleCount, Animation volume, long outputPosition)
+    {
+        var totalFrames = Math.Max(1L, (long)(duration.TotalSeconds * Hz));
+        for (var sample = 0; sample + 1 < sampleCount; sample += 2)
+        {
+            var animationFrame = (outputPosition + sample) / 2;
+            var gain = (float)(volume.GetValue(animationFrame, totalFrames, Hz) / 100d);
+            buffer[offset + sample] *= gain;
+            buffer[offset + sample + 1] *= gain;
+        }
+    }
+
+    private void ReleaseSplitAudioSources()
+    {
+        if (splitAudioSources.Count == 0 && splitAudioBuffer.Length == 0) return;
+        foreach (var source in splitAudioSources.Values) source.Dispose();
+        splitAudioSources.Clear();
+        splitAudioBuffer = [];
+    }
+
+    private void ReleaseMultiScreenAudioSources()
+    {
+        foreach (var source in multiScreenAudioSources.Values) source.Dispose();
+        multiScreenAudioSources.Clear();
     }
 
     private void EnsureSource(int index, CameraSourceEntry entry, long outputPosition)
@@ -145,10 +442,6 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
             activeAudioEffects.Add(processor);
             stream = processor;
         }
-        var cameraVolumeProcessor = new CameraVolumeAudioEffectProcessor(entry, duration);
-        cameraVolumeProcessor.Input = stream;
-        activeAudioEffects.Add(cameraVolumeProcessor);
-        stream = cameraVolumeProcessor;
         activeAudioStream = stream;
         activeAudioStream.Seek(outputPosition);
     }
@@ -159,6 +452,7 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
             activeAudioEffects[index].Dispose();
         activeAudioEffects.Clear();
         activeAudioStream = null;
+        cameraSourceStream?.Dispose();
         cameraSourceStream = null;
         activeSource?.Dispose();
         activeSource = null;
@@ -170,31 +464,121 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) ReleaseActiveSource();
+        if (disposing)
+        {
+            ReleaseActiveSource();
+            ReleaseOriginalAudioEffects();
+            ReleaseSplitAudioSources();
+            ReleaseMultiScreenAudioSources();
+        }
         base.Dispose(disposing);
     }
 
-    /// <summary>Uses the same sample-clock evaluation as YMM4's built-in VolumeEffect.</summary>
-    private sealed class CameraVolumeAudioEffectProcessor(CameraSourceEntry camera, TimeSpan duration) : AudioEffectProcessorBase
+    private sealed class SplitCameraAudioRuntime : IDisposable
     {
-        public override int Hz => Input?.Hz ?? 48000;
-        public override long Duration => Input?.Duration ?? 0;
+        private readonly CameraSourceEntry entry;
+        private readonly IAudioFileSource source;
+        private readonly CameraAudioSourceStream sourceStream;
+        private readonly List<IAudioEffectProcessor> effects = [];
+        private readonly ImmutableList<IAudioEffect> effectList;
 
-        protected override void seek(long position) => Input?.Seek(position);
+        public IAudioStream? Stream { get; private set; }
 
-        protected override int read(float[] destBuffer, int offset, int count)
+        public SplitCameraAudioRuntime(CameraSourceEntry entry, MultiCamAudioEffect effect, TimeSpan duration, int fps, int outputHz)
         {
-            if (Input is not { } input) return 0;
-            var startPosition = Position;
-            var read = input.Read(destBuffer, offset, count);
-            var totalFrames = Math.Max(1L, (long)(input.Hz * duration.TotalSeconds));
-            var volume = camera.Volume;
-            for (var i = 0; i < read; i++)
+            this.entry = entry;
+            effectList = entry.AudioEffects;
+            source = AudioFileSourceFactory.Create(entry.FilePath, entry.AudioTrackIndex)
+                ?? throw new InvalidOperationException("カメラ音声を読み込めません。");
+            sourceStream = new CameraAudioSourceStream(source, effect, entry, duration, fps, outputHz);
+            IAudioStream current = sourceStream;
+            foreach (var audioEffect in effectList.Where(candidate => candidate.IsEnabled))
             {
-                var sampleFrame = (startPosition + i) / 2;
-                destBuffer[offset + i] *= (float)(volume.GetValue(sampleFrame, totalFrames, input.Hz) / 100d);
+#if NET11_0_OR_GREATER
+                var processor = audioEffect.CreateAudioEffect(duration, fps);
+#else
+                var processor = audioEffect.CreateAudioEffect(duration);
+#endif
+                if (processor is null) continue;
+                processor.Input = current;
+                effects.Add(processor);
+                current = processor;
             }
-            return read;
+            Stream = current;
+        }
+
+        public bool Matches(CameraSourceEntry candidate) =>
+            entry.FilePath.Equals(candidate.FilePath, StringComparison.OrdinalIgnoreCase) &&
+             entry.AudioTrackIndex == candidate.AudioTrackIndex &&
+             ReferenceEquals(effectList, candidate.AudioEffects);
+
+        public void Dispose()
+        {
+            for (var i = effects.Count - 1; i >= 0; i--) effects[i].Dispose();
+            effects.Clear();
+            Stream = null;
+            sourceStream.Dispose();
+            source.Dispose();
+        }
+    }
+
+    private sealed class MultiScreenPlacementAudioRuntime : IDisposable
+    {
+        private readonly string filePath;
+        private readonly int trackIndex;
+        private readonly ImmutableList<IAudioEffect> cameraEffects;
+        private readonly ImmutableList<IAudioEffect> placementEffects;
+        private readonly IAudioFileSource source;
+        private readonly CameraAudioSourceStream sourceStream;
+        private readonly List<IAudioEffectProcessor> processors = [];
+
+        public IAudioStream? Stream { get; private set; }
+
+        public MultiScreenPlacementAudioRuntime(
+            MultiScreenPlacementEntry placement,
+            CameraSourceEntry camera,
+            MultiCamAudioEffect effect,
+            TimeSpan duration,
+            int fps,
+            int outputHz)
+        {
+            filePath = camera.FilePath;
+            trackIndex = camera.AudioTrackIndex;
+            cameraEffects = camera.AudioEffects;
+            placementEffects = placement.AudioEffects;
+            source = AudioFileSourceFactory.Create(filePath, trackIndex)
+                ?? throw new InvalidOperationException("配置カメラの音声を読み込めません。");
+
+            sourceStream = new CameraAudioSourceStream(source, effect, camera, duration, fps, outputHz);
+            IAudioStream current = sourceStream;
+            foreach (var audioEffect in cameraEffects.Concat(placementEffects).Where(candidate => candidate.IsEnabled))
+            {
+#if NET11_0_OR_GREATER
+                var processor = audioEffect.CreateAudioEffect(duration, fps);
+#else
+                var processor = audioEffect.CreateAudioEffect(duration);
+#endif
+                if (processor is null) continue;
+                processor.Input = current;
+                processors.Add(processor);
+                current = processor;
+            }
+            Stream = current;
+        }
+
+        public bool Matches(MultiScreenPlacementEntry placement, CameraSourceEntry camera) =>
+            filePath.Equals(camera.FilePath, StringComparison.OrdinalIgnoreCase) &&
+            trackIndex == camera.AudioTrackIndex &&
+            ReferenceEquals(cameraEffects, camera.AudioEffects) &&
+            ReferenceEquals(placementEffects, placement.AudioEffects);
+
+        public void Dispose()
+        {
+            for (var i = processors.Count - 1; i >= 0; i--) processors[i].Dispose();
+            processors.Clear();
+            Stream = null;
+            sourceStream.Dispose();
+            source.Dispose();
         }
     }
 

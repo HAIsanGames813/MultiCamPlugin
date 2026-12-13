@@ -175,6 +175,10 @@ internal static class MultiCamAudioRoutingHarmony
             __instance is not IAudioEffectProcessor processor || processor.Input is not { } input)
             return true;
 
+        // In split mode the router mixes the original and every visible camera.
+        // Let YMM4 apply the parent item's standard volume/pan to that final mix.
+        if (scope.Effect.DisplayMode is MultiCamDisplayMode.ScreenSplit or MultiCamDisplayMode.MultiScreen) return true;
+
         var position = Convert.ToInt64(positionProperty?.GetValue(__instance) ?? 0L);
         var hz = Math.Max(1, Convert.ToInt32(hzProperty?.GetValue(__instance) ?? 48000));
         var frame = (int)Math.Floor(position / (2d * hz) * scope.Fps);
