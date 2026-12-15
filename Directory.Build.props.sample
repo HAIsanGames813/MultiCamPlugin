@@ -1,6 +1,5 @@
 <Project>
   <PropertyGroup>
-    <YMM4Net10DirPath>C:\path\to\YMM4_net10\</YMM4Net10DirPath>
-    <YMM4Net11DirPath>C:\path\to\YMM4_net11\</YMM4Net11DirPath>
+    <YMM4Net10DirPath>C:\path\to\YMM4\</YMM4Net10DirPath>
   </PropertyGroup>
 </Project>

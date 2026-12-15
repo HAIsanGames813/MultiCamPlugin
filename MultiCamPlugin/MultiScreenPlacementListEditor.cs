@@ -297,7 +297,6 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
         var path = new System.Windows.Shapes.Path
         {
             Data = Geometry.Parse(geometry),
-            Stroke = new SolidColorBrush(Color.FromRgb(118, 84, 24)),
             StrokeThickness = 1.5,
             Fill = Brushes.Transparent,
             Stretch = Stretch.Uniform,
@@ -306,6 +305,10 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
+        path.SetBinding(Shape.StrokeProperty, new Binding(nameof(Control.Foreground))
+        {
+            RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Button), 1)
+        });
         return new Button
         {
             Content = path,

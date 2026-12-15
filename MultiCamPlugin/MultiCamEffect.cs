@@ -99,7 +99,8 @@ public sealed class MultiCamEffect : VideoEffectBase
     internal void SelectCameras(IEnumerable<int> indices)
     {
         selectedCameraIndices = indices
-            .Select(index => index < 0 || Cameras.Count == 0 ? -1 : Math.Clamp(index, 0, Cameras.Count - 1))
+            .Where(index => index < 0 || index < Cameras.Count)
+            .Select(index => index < 0 ? -1 : index)
             .Distinct().ToArray();
         hasCameraSelection = selectedCameraIndices.Length > 0;
         selectedCameraIndex = selectedCameraIndices.FirstOrDefault(-1);
@@ -230,7 +231,11 @@ public sealed class MultiCamEffect : VideoEffectBase
     public ImmutableList<IVideoEffect> CameraEffects
     {
         get => SelectedCamera?.Effects ?? ImmutableList<IVideoEffect>.Empty;
-        set => UpdateSelectedCamera(camera => camera.Effects = CameraSourceEntry.CopyEffects(value));
+        set
+        {
+            if (!CanEditSelectedCameraEffectLists(camera => camera.Effects)) return;
+            UpdateSelectedCamera(camera => camera.Effects = CameraSourceEntry.CopyEffects(value));
+        }
     }
 
     [JsonIgnore]
@@ -239,7 +244,11 @@ public sealed class MultiCamEffect : VideoEffectBase
     public ImmutableList<IAudioEffect> CameraAudioEffects
     {
         get => SelectedCamera?.AudioEffects ?? ImmutableList<IAudioEffect>.Empty;
-        set => UpdateSelectedCamera(camera => camera.AudioEffects = CameraSourceEntry.CopyEffects(value));
+        set
+        {
+            if (!CanEditSelectedCameraEffectLists(camera => camera.AudioEffects)) return;
+            UpdateSelectedCamera(camera => camera.AudioEffects = CameraSourceEntry.CopyEffects(value));
+        }
     }
 
     [MultiCamModeDisplay("split", "マルチカム", "", 400)]
@@ -295,6 +304,26 @@ public sealed class MultiCamEffect : VideoEffectBase
         if (!ReferenceEquals(placements, MultiScreenPlacements)) MultiScreenPlacements = placements;
     }
 
+    private bool CanEditSelectedCameraEffectLists<T>(Func<CameraSourceEntry, ImmutableList<T>> getEffects) where T : class
+    {
+        var lists = selectedCameraIndices
+            .Select(index => index < 0 ? OriginalCameraSettings : index < Cameras.Count ? Cameras[index] : null)
+            .Where(camera => camera is not null)
+            .Select(camera => getEffects(camera!)).ToArray();
+        return lists.Length <= 1 || lists.Skip(1).All(list => HaveSameEffectSlots(lists[0], list));
+    }
+
+    private bool CanEditSelectedPlacementEffectLists<T>(Func<MultiScreenPlacementEntry, ImmutableList<T>> getEffects) where T : class
+    {
+        var lists = selectedPlacementIndices
+            .Where(index => index >= 0 && index < MultiScreenPlacements.Count)
+            .Select(index => getEffects(MultiScreenPlacements[index])).ToArray();
+        return lists.Length <= 1 || lists.Skip(1).All(list => HaveSameEffectSlots(lists[0], list));
+    }
+
+    private static bool HaveSameEffectSlots<T>(ImmutableList<T> left, ImmutableList<T> right) where T : class =>
+        left.Count == right.Count && left.Zip(right).All(pair => pair.First.GetType() == pair.Second.GetType());
+
     [JsonIgnore]
     [MultiCamModeDisplay("placement", "配置設定", "X", 420)]
     [SelectedPlacementAnimationSlider("F0", "px", -500, 500)]
@@ -323,12 +352,28 @@ public sealed class MultiCamEffect : VideoEffectBase
     [JsonIgnore]
     [MultiCamModeDisplay("placement", "配置設定/映像エフェクト", "", 470)]
     [VideoEffectSelector]
-    public ImmutableList<IVideoEffect> SelectedPlacementEffects { get => SelectedPlacement?.Effects ?? ImmutableList<IVideoEffect>.Empty; set => UpdateSelectedPlacement(x => x.Effects = CameraSourceEntry.CopyEffects(value)); }
+    public ImmutableList<IVideoEffect> SelectedPlacementEffects
+    {
+        get => SelectedPlacement?.Effects ?? ImmutableList<IVideoEffect>.Empty;
+        set
+        {
+            if (!CanEditSelectedPlacementEffectLists(placement => placement.Effects)) return;
+            UpdateSelectedPlacement(x => x.Effects = CameraSourceEntry.CopyEffects(value));
+        }
+    }
 
     [JsonIgnore]
     [MultiCamModeDisplay("placement", "配置設定/音声エフェクト", "", 480)]
     [YukkuriMovieMaker.Controls.AudioEffectSelector]
-    public ImmutableList<IAudioEffect> SelectedPlacementAudioEffects { get => SelectedPlacement?.AudioEffects ?? ImmutableList<IAudioEffect>.Empty; set => UpdateSelectedPlacement(x => x.AudioEffects = CameraSourceEntry.CopyEffects(value)); }
+    public ImmutableList<IAudioEffect> SelectedPlacementAudioEffects
+    {
+        get => SelectedPlacement?.AudioEffects ?? ImmutableList<IAudioEffect>.Empty;
+        set
+        {
+            if (!CanEditSelectedPlacementEffectLists(placement => placement.AudioEffects)) return;
+            UpdateSelectedPlacement(x => x.AudioEffects = CameraSourceEntry.CopyEffects(value));
+        }
+    }
 
     [Display(GroupName = "切替", Name = "切替効果", Order = 710, Description = "YMM4の場面切替と同じ種類の効果をカメラ切替に使います。")]
     [TransitionPluginSelector]
@@ -588,6 +633,7 @@ public sealed class MultiCamEffect : VideoEffectBase
         return Math.Clamp(count, 1, 1000);
     }
 }
+
 
 
 

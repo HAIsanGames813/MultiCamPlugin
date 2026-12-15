@@ -331,6 +331,7 @@ internal sealed class MultiCamEffectProcessor : IVideoEffectProcessor
         }
 
         ID2D1Image? compositeImage = null;
+        var cameraOutputCache = new Dictionary<int, (ID2D1Image? Output, DrawDescription Draw)>();
         for (var i = 0; i < placements.Count; i++)
         {
             var placement = placements[i];
@@ -341,8 +342,15 @@ internal sealed class MultiCamEffectProcessor : IVideoEffectProcessor
                 continue;
             }
 
-            var cameraDraw = GetCameraDraw(cameraIndex, baseDraw, frame, length, fps);
-            var cameraOutput = GetCameraOutput(cameraIndex, description, cameraDraw, out cameraDraw);
+            if (!cameraOutputCache.TryGetValue(cameraIndex, out var cachedCamera))
+            {
+                var newCameraDraw = GetCameraDraw(cameraIndex, baseDraw, frame, length, fps);
+                var newCameraOutput = GetCameraOutput(cameraIndex, description, newCameraDraw, out newCameraDraw);
+                cachedCamera = (newCameraOutput, newCameraDraw);
+                cameraOutputCache.Add(cameraIndex, cachedCamera);
+            }
+            var cameraDraw = cachedCamera.Draw;
+            var cameraOutput = cachedCamera.Output;
             var x = placement.X.GetValue(frame, length, fps);
             var y = placement.Y.GetValue(frame, length, fps);
             var rotation = placement.Rotation.GetValue(frame, length, fps);

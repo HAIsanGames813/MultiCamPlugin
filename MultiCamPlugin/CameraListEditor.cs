@@ -274,25 +274,32 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
             if (rowIndex < rows.Count) cameraList.SelectedItems.Add(rows[rowIndex]);
     }
 
-    private static Button MakeToolButton(string geometry, string tooltip) => new()
+    private static Button MakeToolButton(string geometry, string tooltip)
     {
-        Content = new Path
+        var icon = new Path
         {
             Data = Geometry.Parse(geometry),
-            Stroke = new SolidColorBrush(Color.FromRgb(118, 84, 24)),
             StrokeThickness = 1.5,
             Stretch = Stretch.Uniform,
             Width = 12,
             Height = 12,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
-        },
-        ToolTip = tooltip,
-        Height = 27,
-        Padding = new Thickness(0),
-        HorizontalContentAlignment = HorizontalAlignment.Center,
-        VerticalContentAlignment = VerticalAlignment.Center
-    };
+        };
+        icon.SetBinding(Shape.StrokeProperty, new Binding(nameof(Control.Foreground))
+        {
+            RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Button), 1)
+        });
+        return new Button
+        {
+            Content = icon,
+            ToolTip = tooltip,
+            Height = 27,
+            Padding = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+    }
 
     private static DataTemplate CreateCameraTemplate()
     {

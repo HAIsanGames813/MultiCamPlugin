@@ -41,29 +41,29 @@ internal sealed class VideoEffectChainNode : IDisposable
     public void UpdateChain(ImmutableList<IVideoEffect> effects)
     {
         if (ReferenceEquals(configuredEffects, effects)) return;
-        configuredEffects = effects;
-        for (var i = chain.Count - 1; i >= 0; i--)
-        {
-            if (effects.Contains(chain[i].Effect)) continue;
-            chain[i].Processor.ClearInput();
-            chain[i].Processor.Dispose();
-            chain.RemoveAt(i);
-        }
-
-        var old = chain.ToList();
-        var remaining = old.Select(pair => pair.Effect).ToList();
-        chain.Clear();
+        var remaining = chain.ToList();
+        var next = new List<(IVideoEffect Effect, IVideoEffectProcessor Processor)>(effects.Count);
         foreach (var effect in effects)
         {
-            var index = remaining.IndexOf(effect);
+            var index = remaining.FindIndex(pair => ReferenceEquals(pair.Effect, effect));
             if (index < 0)
-                chain.Add((effect, effect.CreateVideoEffect(devices)));
+                next.Add((effect, effect.CreateVideoEffect(devices)));
             else
             {
-                chain.Add((effect, old[index].Processor));
+                next.Add(remaining[index]);
                 remaining.RemoveAt(index);
             }
         }
+
+        foreach (var (_, processor) in remaining)
+        {
+            processor.ClearInput();
+            processor.Dispose();
+        }
+
+        chain.Clear();
+        chain.AddRange(next);
+        configuredEffects = effects;
     }
 
     public void SetInput(ID2D1Image? input) => inputTransform.SetInput(0, input ?? empty, true);

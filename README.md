@@ -6,6 +6,8 @@
 
 [ここからダウンロード](https://github.com/HAIsanGames813/MultiCamPlugin/releases)
 
+net10向けに作成した`MultiCamPlugin.dll`は、net10・net11のYMM4で使用できます。HarmonyはDLLに埋め込まれているため、別途`0Harmony.dll`を配置する必要はありません。
+
 ## 概要
 
 動画アイテム本体を1カメ、追加した映像を2カメ、3カメ…として登録し、YMM4上で表示方法を切り替えられる映像エフェクトです。

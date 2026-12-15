@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net10.0-windows10.0.19041.0;net11.0-windows10.0.19041.0</TargetFrameworks>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <Nullable>enable</Nullable>
@@ -15,18 +15,15 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(YMM4DirPath)' == ''">
-    <YMM4Net10DirPath Condition="'$(YMM4Net10DirPath)' == ''">C:\Users\ADMIN\YukkuriMovieMaker4\</YMM4Net10DirPath>
-    <YMM4Net11DirPath Condition="'$(YMM4Net11DirPath)' == ''">C:\Users\ADMIN\YMM4forEdit\</YMM4Net11DirPath>
+    <YMM4Net10DirPath Condition="'$(YMM4Net10DirPath)' == ''">C:\Users\ADMIN\AppData\Roaming\HAIsanGames\YukkuriMovieMaker4Hub\instance\NoPlYMM4\</YMM4Net10DirPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0' and '$(YMM4Net10DirPath)' != ''">
     <YMM4DirPath>$(YMM4Net10DirPath)</YMM4DirPath>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-windows10.0.19041.0' and '$(YMM4Net11DirPath)' != ''">
-    <YMM4DirPath>$(YMM4Net11DirPath)</YMM4DirPath>
-  </PropertyGroup>
-
   <ItemGroup>
-    <PackageReference Include="Lib.Harmony" Version="3.0.0-rc.8" />
+    <PackageReference Include="Lib.Harmony" Version="3.0.0-rc.8">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
     <Reference Include="YukkuriMovieMaker.Plugin">
       <HintPath>$(YMM4DirPath)YukkuriMovieMaker.Plugin.dll</HintPath>
       <Private>false</Private>
@@ -41,6 +38,11 @@
     <Reference Include="Vortice.Direct2D1"><HintPath>$(YMM4DirPath)Vortice.Direct2D1.dll</HintPath></Reference>
     <Reference Include="Vortice.DirectX"><HintPath>$(YMM4DirPath)Vortice.DirectX.dll</HintPath></Reference>
     <Reference Include="Vortice.Mathematics"><HintPath>$(YMM4DirPath)Vortice.Mathematics.dll</HintPath></Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(NuGetPackageRoot)lib.harmony\3.0.0-rc.8\lib\net10.0\0Harmony.dll"
+                      LogicalName="MultiCamPlugin.0Harmony.dll" />
   </ItemGroup>
 
   <!-- Build only. This project deliberately does not copy itself into YMM4's plugin directory. -->

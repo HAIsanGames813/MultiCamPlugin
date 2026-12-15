@@ -36,14 +36,13 @@ internal static class MultiCamAudioRoutingHarmony
 
         try
         {
-            var harmonyPath = Path.Combine(Path.GetDirectoryName(typeof(MultiCamAudioRoutingHarmony).Assembly.Location)!, "0Harmony.dll");
-            if (!File.Exists(harmonyPath))
-                throw new FileNotFoundException("プラグインフォルダーに0Harmony.dllがありません。", harmonyPath);
-
-            // Load Harmony in a private context. Other YMM4 plugins bundle 2.4.x,
-            // which cannot patch CoreCLR 11 and must not shadow our 3.0.0-rc.8 copy.
+            // Keep Harmony embedded so YMM4's plugin scanner cannot load it into the
+            // default context first. Other plugins may ship a different 0Harmony.dll.
             harmonyLoadContext = new AssemblyLoadContext(HarmonyId, isCollectible: false);
-            var harmonyAssembly = harmonyLoadContext.LoadFromAssemblyPath(harmonyPath);
+            using var harmonyStream = typeof(MultiCamAudioRoutingHarmony).Assembly
+                .GetManifestResourceStream("MultiCamPlugin.0Harmony.dll")
+                ?? throw new FileNotFoundException("埋め込みHarmonyアセンブリが見つかりません。");
+            var harmonyAssembly = harmonyLoadContext.LoadFromStream(harmonyStream);
             var harmonyType = harmonyAssembly.GetType("HarmonyLib.Harmony", throwOnError: true)!;
             var harmonyMethodType = harmonyAssembly.GetType("HarmonyLib.HarmonyMethod", throwOnError: true)!;
             harmonyInstance = Activator.CreateInstance(harmonyType, HarmonyId)
