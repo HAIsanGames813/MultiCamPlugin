@@ -39,10 +39,12 @@
     <Reference Include="Vortice.DirectX"><HintPath>$(YMM4DirPath)Vortice.DirectX.dll</HintPath></Reference>
     <Reference Include="Vortice.Mathematics"><HintPath>$(YMM4DirPath)Vortice.Mathematics.dll</HintPath></Reference>
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Remove="C:\Users\ADMIN\.nuget\packages\lib.harmony\3.0.0-rc.8\lib\net10.0\0Harmony.dll" />
+  </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="$(NuGetPackageRoot)lib.harmony\3.0.0-rc.8\lib\net10.0\0Harmony.dll"
-                      LogicalName="MultiCamPlugin.0Harmony.dll" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)lib.harmony\3.0.0-rc.8\lib\net10.0\0Harmony.dll" LogicalName="MultiCamPlugin.0Harmony.dll" />
   </ItemGroup>
 
   <!-- Build only. This project deliberately does not copy itself into YMM4's plugin directory. -->
