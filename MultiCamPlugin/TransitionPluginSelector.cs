@@ -57,6 +57,7 @@ public sealed class TransitionPluginSelector : UserControl, IPropertyEditorContr
 
     public TransitionPluginSelector()
     {
+        CustomControlWheelRouting.Attach(this);
         comboBox.SelectionChanged += OnSelectionChanged;
         Content = comboBox;
     }

@@ -39,6 +39,7 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
     private readonly Button moveDownButton = MakeIconButton("M1,4 L6,9 L11,4", "下へ移動");
     private ItemProperty[]? itemProperties;
     private bool updatingSelection;
+    private bool updatingRows;
 
     public event EventHandler? BeginEdit;
     public event EventHandler? EndEdit;
@@ -48,12 +49,13 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
         set
         {
             itemProperties = value;
-            RenderRows();
+            if (value is not null) RenderRows();
         }
     }
 
     public MultiScreenPlacementListEditor()
     {
+        CustomControlWheelRouting.Attach(this);
         var toolbar = new StackPanel { Orientation = Orientation.Vertical, Width = 28 };
         addButton.Click += Add_Click;
         removeButton.Click += Remove_Click;
@@ -75,8 +77,7 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
             if (!updatingSelection) SelectPlacements(SelectedIndices());
             UpdateButtons();
         };
-        list.AddHandler(CheckBox.CheckedEvent, new RoutedEventHandler(PlacementVisibilityChanged));
-        list.AddHandler(CheckBox.UncheckedEvent, new RoutedEventHandler(PlacementVisibilityChanged));
+        list.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(PlacementVisibilityChanged));
         list.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(PlacementNoteChanged));
         root.Children.Add(list);
         Content = root;
@@ -91,8 +92,9 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
     private void RenderRows()
     {
         if (list is null) return;
-        var selectedIndices = SelectedIndices();
         var effect = SelectedEffect;
+        if (effect is null) return;
+        var selectedIndices = effect.SelectedPlacementIndices.ToArray();
         var rows = effect?.MultiScreenPlacements.Select(placement =>
         {
             var cameraIndex = effect.ResolveCameraIndex(placement.CameraId);
@@ -100,6 +102,7 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
             return new PlacementRow(placement, Math.Max(1, cameraIndex + 1), path, System.IO.Path.GetFileName(path));
         }).ToArray() ?? [];
 
+        updatingRows = true;
         updatingSelection = true;
         try
         {
@@ -110,8 +113,8 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
         finally
         {
             updatingSelection = false;
+            updatingRows = false;
         }
-        SelectPlacements(SelectedIndices());
         UpdateButtons();
     }
 
@@ -127,6 +130,7 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
 
     private void PlacementVisibilityChanged(object sender, RoutedEventArgs e)
     {
+        if (updatingRows) return;
         if (e.OriginalSource is not CheckBox checkBox || checkBox.DataContext is not PlacementRow row || checkBox.IsChecked is not bool isVisible)
             return;
         var rowIndex = list.Items.IndexOf(row);
@@ -148,7 +152,8 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
 
     private void PlacementNoteChanged(object sender, TextChangedEventArgs e)
     {
-        if (e.OriginalSource is not TextBox textBox || textBox.DataContext is not PlacementRow row) return;
+        if (updatingRows) return;
+        if (e.OriginalSource is not TextBox textBox || !textBox.IsKeyboardFocusWithin || textBox.DataContext is not PlacementRow row) return;
         var rowIndex = list.Items.IndexOf(row);
         if (rowIndex < 0) return;
         var selected = SelectedIndices();
@@ -328,7 +333,7 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
         var visible = new FrameworkElementFactory(typeof(CheckBox));
         visible.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         visible.SetValue(FrameworkElement.MarginProperty, new Thickness(2, 0, 3, 0));
-        visible.SetBinding(CheckBox.IsCheckedProperty, new Binding("Entry.IsVisible") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+        visible.SetBinding(CheckBox.IsCheckedProperty, new Binding("Entry.IsVisible") { Mode = BindingMode.OneWay });
         root.AppendChild(visible);
         var number = new FrameworkElementFactory(typeof(TextBlock));
         number.SetValue(FrameworkElement.WidthProperty, 44d);
@@ -355,7 +360,7 @@ internal sealed class MultiScreenPlacementListEditor : UserControl, IPropertyEdi
         var note = new FrameworkElementFactory(typeof(TextBox));
         note.SetValue(FrameworkElement.WidthProperty, 180d);
         note.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        note.SetBinding(TextBox.TextProperty, new Binding("Entry.Note") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+        note.SetBinding(TextBox.TextProperty, new Binding("Entry.Note") { Mode = BindingMode.OneWay });
         root.AppendChild(note);
         return new DataTemplate(typeof(PlacementRow)) { VisualTree = root };
     }

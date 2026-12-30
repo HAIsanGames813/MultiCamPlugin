@@ -15,6 +15,7 @@ public partial class GridRowsEditorControl : UserControl, IPropertyEditorControl
     public GridRowsEditorControl()
     {
         InitializeComponent();
+        CustomControlWheelRouting.Attach(this);
         DataContext = this;
     }
 
@@ -89,7 +90,7 @@ public partial class GridRowsEditorControl : UserControl, IPropertyEditorControl
         {
             Target = SelectedRow,
             ParentGroup = SelectedGroupName,
-            IsScrollViewerEnabled = true,
+            IsScrollViewerEnabled = false,
         };
         editor.BeginEdit += ChildEditor_BeginEdit;
         editor.EndEdit += ChildEditor_EndEdit;

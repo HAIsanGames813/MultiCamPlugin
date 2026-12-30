@@ -22,7 +22,7 @@ public sealed class CameraListEditorAttribute : PropertyEditorAttribute2
     public override void ClearBindings(FrameworkElement control)
     {
         if (control is not CameraListEditor editor) return;
-        BindingOperations.ClearBinding(editor, CameraListEditor.CamerasProperty);
         editor.ItemProperties = null;
+        BindingOperations.ClearBinding(editor, CameraListEditor.CamerasProperty);
     }
 }

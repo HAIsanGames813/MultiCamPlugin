@@ -7,6 +7,7 @@ using System.Runtime.Loader;
 using System.Threading;
 using YukkuriMovieMaker.Plugin;
 using YukkuriMovieMaker.Plugin.Effects;
+using YukkuriMovieMaker.Player.Audio;
 using YukkuriMovieMaker.Player.Audio.Effects;
 using YukkuriMovieMaker.Project.Items;
 
@@ -24,8 +25,6 @@ internal static class MultiCamAudioRoutingHarmony
     private const string HarmonyId = "com.haisangames813.multicam.audio-routing";
     private static readonly AsyncLocal<AudioChainScope?> currentAudioScope = new();
     private static readonly ConditionalWeakTable<object, VolumePanScope> volumePanScopes = new();
-    private static PropertyInfo? positionProperty;
-    private static PropertyInfo? hzProperty;
     private static AssemblyLoadContext? harmonyLoadContext;
     private static object? harmonyInstance;
     private static bool installed;
@@ -95,6 +94,11 @@ internal static class MultiCamAudioRoutingHarmony
             InvokePatch(patchMethod, harmonyMethodType, readMethod,
                 prefix: nameof(VolumePanReadPrefix));
 
+            var seekMethod = volumePanType.GetMethod("seek", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
+                [typeof(long)]) ?? throw new MissingMethodException(volumePanType.FullName, "seek(long)");
+            InvokePatch(patchMethod, harmonyMethodType, seekMethod,
+                prefix: nameof(VolumePanSeekPrefix));
+
             installed = true;
         }
         catch (Exception ex)
@@ -157,38 +161,47 @@ internal static class MultiCamAudioRoutingHarmony
         if (scope?.Item is null || scope.Effect is null) return;
         volumePanScopes.Remove(__instance);
         volumePanScopes.Add(__instance, new VolumePanScope(scope.Effect, scope.Item, scope.Fps));
-        positionProperty ??= __instance.GetType().GetProperty("Position", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        hzProperty ??= __instance.GetType().GetProperty("Hz", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
     }
 
     private static void VolumePanDurationPostfix(object __instance, ref long __result)
     {
-        if (!volumePanScopes.TryGetValue(__instance, out var scope) || scope.Effect.Cameras.Count == 0) return;
+        if (!volumePanScopes.TryGetValue(__instance, out _)) return;
         if (__instance is IAudioEffectProcessor processor && processor.Input is { } input)
             __result = input.Duration;
     }
 
+    private static bool VolumePanSeekPrefix(object __instance, long position)
+    {
+        if (!volumePanScopes.TryGetValue(__instance, out _) ||
+            __instance is not IAudioEffectProcessor processor || processor.Input is not { } input)
+            return true;
+        input.Seek(position);
+        return false;
+    }
+
     private static bool VolumePanReadPrefix(object __instance, float[] destBuffer, int offset, int count, ref int __result)
     {
-        if (!volumePanScopes.TryGetValue(__instance, out var scope) ||
+        if (!volumePanScopes.TryGetValue(__instance, out var scope) || __instance is not AudioStreamBase stream ||
             __instance is not IAudioEffectProcessor processor || processor.Input is not { } input)
             return true;
 
-        // In split mode the router mixes the original and every visible camera.
-        // Let YMM4 apply the parent item's standard volume/pan to that final mix.
-        if (scope.Effect.DisplayMode is MultiCamDisplayMode.ScreenSplit or MultiCamDisplayMode.MultiScreen) return true;
-
-        var position = Convert.ToInt64(positionProperty?.GetValue(__instance) ?? 0L);
-        var hz = Math.Max(1, Convert.ToInt32(hzProperty?.GetValue(__instance) ?? 48000));
-        var frame = (int)Math.Floor(position / (2d * hz) * scope.Fps);
-        var durationFrames = Math.Max(1, scope.Item.Length);
-        var camera = (int)Math.Round(scope.Effect.ActiveCamera.GetValue(frame, durationFrames, scope.Fps), MidpointRounding.AwayFromZero);
-        if (camera <= 1) return true;
-
-        // VideoItem.VolumePanEffect is downstream of the injected camera router.
-        // Bypass its original-item volume/mute gate for external cameras; their
-        // per-camera volume has already been applied by MultiCamAudioEffectProcessor.
+        // The router applies each camera's volume before this stage. The parent
+        // item's mute gate must not silence the routed mix in any display mode.
+        var position = stream.Position;
+        var hz = Math.Max(1, stream.Hz);
         __result = input.Read(destBuffer, offset, count);
+        var duration = Math.Max(1L, (long)(scope.Item.Length / (double)scope.Fps * hz * 2));
+        var durationSeconds = duration / (2d * hz);
+        for (var i = 0; i + 1 < __result; i += 2)
+        {
+            var seconds = (position + i) / (2d * hz);
+            var fadeIn = scope.Item.FadeIn > 0 ? Math.Min(1, seconds / scope.Item.FadeIn) : 1;
+            var fadeOut = scope.Item.FadeOut > 0 ? Math.Min(1, (durationSeconds - seconds) / scope.Item.FadeOut) : 1;
+            var gain = (float)Math.Clamp(Math.Min(fadeIn, fadeOut), 0, 1);
+            var pan = (float)(scope.Item.Pan.GetValue(position + i, duration, hz * 2) / 100d);
+            destBuffer[offset + i] *= gain * (1 - Math.Max(0, pan));
+            destBuffer[offset + i + 1] *= gain * (1 + Math.Min(0, pan));
+        }
         return false;
     }
 }

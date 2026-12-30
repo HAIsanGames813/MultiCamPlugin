@@ -27,7 +27,7 @@ internal sealed class EmbeddedScreenSplitSettingsEditorAttribute : PropertyEdito
 
 internal sealed class EmbeddedScreenSplitSettingsEditor : UserControl, IPropertyEditorControl2
 {
-    private readonly PropertiesEditor propertiesEditor = new() { IsScrollViewerEnabled = true };
+    private readonly PropertiesEditor propertiesEditor = new() { IsScrollViewerEnabled = false };
     private ItemProperty[]? itemProperties;
 
     public event EventHandler? BeginEdit;
@@ -53,8 +53,10 @@ internal sealed class EmbeddedScreenSplitSettingsEditor : UserControl, IProperty
 
     public EmbeddedScreenSplitSettingsEditor()
     {
+        CustomControlWheelRouting.Attach(this);
         propertiesEditor.BeginEdit += (_, _) => BeginEdit?.Invoke(this, EventArgs.Empty);
         propertiesEditor.EndEdit += (_, _) => EndEdit?.Invoke(this, EventArgs.Empty);
         Content = propertiesEditor;
     }
+
 }

@@ -127,10 +127,8 @@ public sealed class MultiCamAudioEffect : AudioEffectBase
 
     public override IAudioEffectProcessor CreateAudioEffect(TimeSpan duration) => new MultiCamAudioEffectProcessor(this, duration, 30);
 
-#if NET11_0_OR_GREATER
     public override IAudioEffectProcessor CreateAudioEffect(TimeSpan duration, int fps) =>
         new MultiCamAudioEffectProcessor(this, duration, fps);
-#endif
 
     public override IEnumerable<string> CreateExoAudioFilters(int keyFrameIndex, ExoOutputDescription exoOutputDescription) => [];
 

@@ -38,6 +38,7 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
                 if (property.PropertyOwner is MultiCamEffect videoEffect) videoEffect.SetOriginalVideoItem(sourceItem);
                 if (property.PropertyOwner is MultiCamAudioEffect audioEffect) audioEffect.SetOriginalVideoItem(sourceItem);
             }
+            if (value is not null) RenderRows();
         }
     }
 
@@ -53,6 +54,7 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
 
     public CameraListEditor()
     {
+        CustomControlWheelRouting.Attach(this);
         var root = new DockPanel();
         var toolBar = new StackPanel { Orientation = Orientation.Vertical, Width = 28 };
         var add = MakeToolButton("M6,1 L6,11 M1,6 L11,6", "動画を追加");
@@ -68,8 +70,7 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
         DockPanel.SetDock(toolBar, Dock.Right);
         root.Children.Add(toolBar);
         cameraList.SelectionChanged += (_, _) => { UpdateButtons(); if (!updatingRows) SelectEditingCamera(); };
-        cameraList.AddHandler(CheckBox.CheckedEvent, new RoutedEventHandler(CameraVisibilityChanged));
-        cameraList.AddHandler(CheckBox.UncheckedEvent, new RoutedEventHandler(CameraVisibilityChanged));
+        cameraList.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(CameraVisibilityChanged));
         cameraList.ItemTemplate = CreateCameraTemplate();
         root.Children.Add(cameraList);
         var body = new DockPanel();
@@ -160,9 +161,9 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
     private void RenderRows()
     {
         if (cameraList is null) return;
-        var selectedIndices = cameraList.SelectedItems.Cast<object>().OfType<CameraSourceEntry>()
-            .Select(IndexOfRow).Where(index => index >= 0).ToArray();
-        if (selectedIndices.Length == 0 && cameraList.SelectedIndex >= 0) selectedIndices = [cameraList.SelectedIndex];
+        if (ItemProperties is null) return;
+        var effect = ItemProperties.Select(property => property.PropertyOwner).OfType<MultiCamEffect>().FirstOrDefault();
+        var selectedIndices = effect?.SelectedCameraIndices.Select(index => index + 1).ToArray() ?? [];
         for (var i = 0; i < Cameras.Count; i++) Cameras[i].SetCameraNumber(i + 2);
         var original = ItemProperties?.Select(property => property.PropertyOwner)
             .OfType<MultiCamEffect>().FirstOrDefault()?.OriginalCameraSettings;
@@ -184,7 +185,6 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
             foreach (var index in selectedIndices.Where(index => index < rows.Count)) cameraList.SelectedItems.Add(rows[index]);
         }
         finally { updatingRows = false; }
-        SelectEditingCamera();
         UpdateButtons();
     }
 
@@ -224,6 +224,7 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
 
     private void CameraVisibilityChanged(object sender, RoutedEventArgs e)
     {
+        if (updatingRows) return;
         if (e.OriginalSource is not CheckBox checkBox || checkBox.DataContext is not CameraSourceEntry row || checkBox.IsChecked is not bool isVisible)
             return;
         var rowIndex = IndexOfRow(row);
@@ -310,7 +311,7 @@ public sealed class CameraListEditor : UserControl, IPropertyEditorControl2
         var visible = new FrameworkElementFactory(typeof(CheckBox));
         visible.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         visible.SetValue(FrameworkElement.MarginProperty, new Thickness(2, 0, 3, 0));
-        visible.SetBinding(CheckBox.IsCheckedProperty, new Binding(nameof(CameraSourceEntry.IsVisible)) { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+        visible.SetBinding(CheckBox.IsCheckedProperty, new Binding(nameof(CameraSourceEntry.IsVisible)) { Mode = BindingMode.OneWay });
         row.AppendChild(visible);
 
         var number = new FrameworkElementFactory(typeof(TextBlock));

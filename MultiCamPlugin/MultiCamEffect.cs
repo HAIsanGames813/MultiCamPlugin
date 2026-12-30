@@ -98,10 +98,12 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     internal void SelectCameras(IEnumerable<int> indices)
     {
-        selectedCameraIndices = indices
+        var nextIndices = indices
             .Where(index => index < 0 || index < Cameras.Count)
             .Select(index => index < 0 ? -1 : index)
             .Distinct().ToArray();
+        if (selectedCameraIndices.SequenceEqual(nextIndices)) return;
+        selectedCameraIndices = nextIndices;
         hasCameraSelection = selectedCameraIndices.Length > 0;
         selectedCameraIndex = selectedCameraIndices.FirstOrDefault(-1);
         OriginalCameraSettings.SetCameraNumber(1);
@@ -121,6 +123,8 @@ public sealed class MultiCamEffect : VideoEffectBase
     }
     internal bool HasSelectedCamera => hasCameraSelection;
     internal bool HasSelectedPlacement => selectedPlacementIndices.Length > 0;
+    internal IReadOnlyList<int> SelectedCameraIndices => selectedCameraIndices;
+    internal IReadOnlyList<int> SelectedPlacementIndices => selectedPlacementIndices;
 
     [JsonIgnore]
     [MultiCamModeDisplay("camera", "カメラ設定", "同期ずれ", 235)]
@@ -157,7 +161,7 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     [JsonIgnore]
     [MultiCamModeDisplay("camera", "カメラ設定", "X", 100)]
-    [AnimationSlider("F0", "px", -500, 500)]
+    [SelectedCameraAnimationSlider("F0", "px", -500, 500)]
     public Animation X
     {
         get => SelectedCamera?.X ?? new Animation(0, -100000, 100000);
@@ -166,7 +170,7 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     [JsonIgnore]
     [MultiCamModeDisplay("camera", "カメラ設定", "Y", 110)]
-    [AnimationSlider("F0", "px", -500, 500)]
+    [SelectedCameraAnimationSlider("F0", "px", -500, 500)]
     public Animation Y
     {
         get => SelectedCamera?.Y ?? new Animation(0, -100000, 100000);
@@ -175,7 +179,7 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     [JsonIgnore]
     [MultiCamModeDisplay("camera", "カメラ設定", "回転角", 140)]
-    [AnimationSlider("F1", "°", -360, 360)]
+    [SelectedCameraAnimationSlider("F1", "°", -360, 360)]
     public Animation Rotation
     {
         get => SelectedCamera?.Rotation ?? new Animation(0, -100000, 100000);
@@ -184,7 +188,7 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     [JsonIgnore]
     [MultiCamModeDisplay("camera", "カメラ設定", "拡大率", 130)]
-    [AnimationSlider("F1", "%", 0, 100)]
+    [SelectedCameraAnimationSlider("F1", "%", 0, 100)]
     public Animation Scale
     {
         get => SelectedCamera?.Scale ?? new Animation(100, 0, 100000);
@@ -193,7 +197,7 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     [JsonIgnore]
     [MultiCamModeDisplay("camera", "カメラ設定", "不透明度", 120)]
-    [AnimationSlider("F1", "%", 0, 100)]
+    [SelectedCameraAnimationSlider("F1", "%", 0, 100)]
     public Animation Opacity
     {
         get => SelectedCamera?.Opacity ?? new Animation(100, 0, 100);
@@ -227,7 +231,7 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     [JsonIgnore]
     [MultiCamModeDisplay("camera", "カメラ設定/映像エフェクト", "", 250)]
-    [VideoEffectSelector]
+    [SelectedCameraVideoEffectSelector]
     public ImmutableList<IVideoEffect> CameraEffects
     {
         get => SelectedCamera?.Effects ?? ImmutableList<IVideoEffect>.Empty;
@@ -240,7 +244,7 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     [JsonIgnore]
     [MultiCamModeDisplay("camera", "カメラ設定/音声エフェクト", "", 260)]
-    [YukkuriMovieMaker.Controls.AudioEffectSelector]
+    [SelectedCameraAudioEffectSelector]
     public ImmutableList<IAudioEffect> CameraAudioEffects
     {
         get => SelectedCamera?.AudioEffects ?? ImmutableList<IAudioEffect>.Empty;
@@ -275,7 +279,9 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     internal void SelectPlacements(IEnumerable<int> indices)
     {
-        selectedPlacementIndices = indices.Where(index => index >= 0 && index < MultiScreenPlacements.Count).Distinct().ToArray();
+        var nextIndices = indices.Where(index => index >= 0 && index < MultiScreenPlacements.Count).Distinct().ToArray();
+        if (selectedPlacementIndices.SequenceEqual(nextIndices)) return;
+        selectedPlacementIndices = nextIndices;
         selectedPlacementIndex = selectedPlacementIndices.FirstOrDefault(-1);
         OnPropertyChanged(nameof(SelectedPlacementX));
         OnPropertyChanged(nameof(SelectedPlacementY));
@@ -351,7 +357,7 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     [JsonIgnore]
     [MultiCamModeDisplay("placement", "配置設定/映像エフェクト", "", 470)]
-    [VideoEffectSelector]
+    [SelectedPlacementVideoEffectSelector]
     public ImmutableList<IVideoEffect> SelectedPlacementEffects
     {
         get => SelectedPlacement?.Effects ?? ImmutableList<IVideoEffect>.Empty;
@@ -364,7 +370,7 @@ public sealed class MultiCamEffect : VideoEffectBase
 
     [JsonIgnore]
     [MultiCamModeDisplay("placement", "配置設定/音声エフェクト", "", 480)]
-    [YukkuriMovieMaker.Controls.AudioEffectSelector]
+    [SelectedPlacementAudioEffectSelector]
     public ImmutableList<IAudioEffect> SelectedPlacementAudioEffects
     {
         get => SelectedPlacement?.AudioEffects ?? ImmutableList<IAudioEffect>.Empty;

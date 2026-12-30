@@ -11,13 +11,13 @@ namespace MultiCamPlugin;
 /// it received, which made the camera volume row continue editing camera 2.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
-internal sealed class SelectedCameraVolumeSliderAttribute : AnimationSliderAttribute
+internal class SelectedCameraAnimationSliderAttribute : AnimationSliderAttribute
 {
     private sealed record Subscription(MultiCamEffect[] Effects, EventHandler Handler, ItemProperty[] Properties);
 
     private readonly ConditionalWeakTable<FrameworkElement, Subscription> subscriptions = new();
 
-    public SelectedCameraVolumeSliderAttribute() : base("F1", "%", 0, 100) { }
+    public SelectedCameraAnimationSliderAttribute(string format, string unit, double min, double max) : base(format, unit, min, max) { }
 
     public override void SetBindings(FrameworkElement control, ItemProperty[] itemProperties)
     {
@@ -51,3 +51,6 @@ internal sealed class SelectedCameraVolumeSliderAttribute : AnimationSliderAttri
         subscriptions.Remove(control);
     }
 }
+
+[AttributeUsage(AttributeTargets.Property)]
+internal sealed class SelectedCameraVolumeSliderAttribute() : SelectedCameraAnimationSliderAttribute("F1", "%", 0, 100);

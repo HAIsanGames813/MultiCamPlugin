@@ -24,6 +24,7 @@ public partial class SplitItemsEditorControl : UserControl, IPropertyEditorContr
     public SplitItemsEditorControl()
     {
         InitializeComponent();
+        CustomControlWheelRouting.Attach(this);
         DataContext = this;
     }
 
@@ -194,7 +195,7 @@ public partial class SplitItemsEditorControl : UserControl, IPropertyEditorContr
         {
             Target = SelectedItem,
             ParentGroup = SelectedGroupName,
-            IsScrollViewerEnabled = true,
+            IsScrollViewerEnabled = false,
         };
         editor.BeginEdit += ChildEditor_BeginEdit;
         editor.EndEdit += ChildEditor_EndEdit;

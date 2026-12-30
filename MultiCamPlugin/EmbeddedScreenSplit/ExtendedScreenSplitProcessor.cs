@@ -388,13 +388,9 @@ internal sealed class ExtendedScreenSplitProcessor : VideoEffectProcessorBase
         if (borderBrushSource is null) return;
 
         var sourceBounds = context.GetImageLocalBounds(input!);
-#if NET11_0_OR_GREATER
         var brushUpdated = borderBrushSource is IBrushSource2 brushSource2
             ? brushSource2.Update(new BrushSourceDescription(description, sourceBounds))
             : UpdateLegacyBrush(borderBrushSource, description);
-#else
-        var brushUpdated = borderBrushSource.Update(description);
-#endif
         var x = item.BorderX.GetValue(frame, duration, fps);
         var y = item.BorderY.GetValue(frame, duration, fps);
         var zoom = item.BorderZoom.GetValue(frame, duration, fps) / 100.0;

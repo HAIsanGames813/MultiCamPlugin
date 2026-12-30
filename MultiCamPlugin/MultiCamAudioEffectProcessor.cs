@@ -364,11 +364,7 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
 
         foreach (var audioEffect in effects.Where(candidate => candidate.IsEnabled))
         {
-#if NET11_0_OR_GREATER
             var processor = audioEffect.CreateAudioEffect(duration, fps);
-#else
-            var processor = audioEffect.CreateAudioEffect(duration);
-#endif
             if (processor is null) continue;
             processor.Input = stream;
             originalAudioEffects.Add(processor);
@@ -432,11 +428,7 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
         IAudioStream stream = cameraSourceStream;
         foreach (var audioEffect in entry.AudioEffects.Where(candidate => candidate.IsEnabled))
         {
-#if NET11_0_OR_GREATER
             var processor = audioEffect.CreateAudioEffect(duration, fps);
-#else
-            var processor = audioEffect.CreateAudioEffect(duration);
-#endif
             if (processor is null) continue;
             processor.Input = stream;
             activeAudioEffects.Add(processor);
@@ -494,11 +486,7 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
             IAudioStream current = sourceStream;
             foreach (var audioEffect in effectList.Where(candidate => candidate.IsEnabled))
             {
-#if NET11_0_OR_GREATER
                 var processor = audioEffect.CreateAudioEffect(duration, fps);
-#else
-                var processor = audioEffect.CreateAudioEffect(duration);
-#endif
                 if (processor is null) continue;
                 processor.Input = current;
                 effects.Add(processor);
@@ -553,11 +541,7 @@ internal sealed class MultiCamAudioEffectProcessor : AudioEffectProcessorBase
             IAudioStream current = sourceStream;
             foreach (var audioEffect in cameraEffects.Concat(placementEffects).Where(candidate => candidate.IsEnabled))
             {
-#if NET11_0_OR_GREATER
                 var processor = audioEffect.CreateAudioEffect(duration, fps);
-#else
-                var processor = audioEffect.CreateAudioEffect(duration);
-#endif
                 if (processor is null) continue;
                 processor.Input = current;
                 processors.Add(processor);
